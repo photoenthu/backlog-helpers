@@ -55,15 +55,53 @@ BACKLOG="$(python3 "$BL" default-path)"                                         
 
 The status vocabulary is `pending | shipped | discarded` (plus `new`); there are real `priority`, `dependencies`, `doNotBuildBefore`, `artifacts`, and `notes` fields. The batch-analysis backlog update at **Step 8** invokes the `new-product-backlog` *skill*; the direct row reads/edits in Steps 0 and 1.5 call the CLI as shown.
 
+## Model selection — three tiers, always the latest version
+
+Governs **every** subagent this skill spawns, including the ones **superpowers:subagent-driven-development** dispatches. Where that skill's own Model Selection section differs, this one wins.
+
+**1. Classify.** Rate the unit (Step 1) and then each plan task. Read the table top-down; the first row that matches wins.
+
+| Complexity | Matches when ANY of these is true | `model` |
+|---|---|---|
+| `complex` | concurrency, races, or an intricate state machine; new core logic with no existing pattern to follow; a migration that rewrites or drops existing data (adding a column or table does not count); a redesign of a contract several components depend on | `fable` |
+| `moderate` | crosses components or process boundaries, even along an existing pattern; needs a design judgment the spec leaves open; new self-contained logic; debugging a cause not yet known | `opus` |
+| `simple` | everything else: a reword, a flag, a rename, a contained refactor, an additive event, a mechanical edit the spec states exactly | `sonnet` |
+
+Then **raise the result one level if the work touches a path in `verification.safety_critical_paths`** (`simple` → `moderate`, `moderate` → `complex`). The unit's complexity is the highest of its parts. `sonnet` is the lowest tier; trivial work goes there too.
+
+**2. Dispatch.** Set `model` explicitly on every Agent call; an omitted `model` inherits the session's.
+
+| Role | Tier |
+|---|---|
+| Implementer, its task reviewer, its re-reviewers | the task's |
+| Fix subagent (Step 6.5) | that of the task the failure is in |
+| Implementer replacing one stuck in a fix loop | one above the stuck implementer; a stuck `fable` gets a fresh `fable` |
+| Spec reviews (Step 4) and the final whole-branch review | the unit's, minimum `opus` |
+| Research / exploration helper | `sonnet` |
+| Subagent that runs a whole unit (batch mode) | `opus` |
+
+**3. Latest version — always.** The `model` value is exactly one of the bare aliases `fable`, `opus`, `sonnet`. An alias tracks the newest release of its family; a versioned id (`claude-sonnet-4-6`, "Opus 5") freezes an old one. When a plan, spec, backlog row, profile, memory, or earlier report names a model or version, ignore it and use the alias the tables above give. Headless calls follow the same rule (`claude -p --model sonnet`).
+
+**Version check — once, before Step 0**, because two things make an alias resolve to an old version:
+
+- **The session's own model.** A subagent whose alias is in the *same family as its parent* runs on the parent's exact version: a session on an older Opus hands every `opus` dispatch that older Opus. Compare your exact model id with the newest of its family.
+- **Pins.** Look for `ANTHROPIC_DEFAULT_{FABLE,OPUS,SONNET}_MODEL` and `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` in the environment, and `availableModels` in the settings files. A pin to the newest version is fine.
+
+"Newest" comes from the model list in your system prompt or environment block, else from the official Claude model docs — **your own recollection of which version is current is out of date.** If either check finds an older version, stop and say which, with the fix (`/model <family>`, or the pin to remove), and ask whether to fix it or continue on the older version. A dispatched subagent returns this ask to its orchestrator. Change no settings yourself.
+
+**4. Tier unavailable.** If a dispatch is refused because the model is unavailable, re-dispatch on: `fable` → `opus`; `opus` → `fable`; `sonnet` → `opus`. If a subagent's report says it was switched to another model, accept the work and record it.
+
+**5. Report.** The Final report carries a `Models used` line: unit complexity, dispatches per tier, the version-check result, and every substitution.
+
 ## Step 0 — Load the work
 
 Read the target item(s) from the store via the CLI — `python3 "$BL" get "$BACKLOG" <ID>` (JSON). Extract: the `name`/`description`, `priority`, `dependencies`, `doNotBuildBefore`, `notes`, and any linked `artifacts` (an existing spec/plan/findings doc, source files, prior review notes). If an item links a spec or plan that already exists, you are *extending* the design, not starting cold — open it. **If `notes` or `artifacts` cite prior domain research**, that's exactly the "already settled" case this skill is for — note the citation so it can inform the spec, but don't re-run anything.
 
 Confirm the dependencies are satisfied (shipped). If a hard dependency is still pending, stop and say so.
 
-## Step 1 — Classify complexity (drives model choice in Step 6)
+## Step 1 — Classify complexity (drives model choice in Steps 4 and 6)
 
-Judge whether this unit is **complex** (multi-component, intricate state, irreversible-ish, on a safety-critical path) or **simple** (a reword, a flag, a contained refactor, an additive event). Hold this in context — Step 6 uses it to pick Sonnet vs Opus per task.
+Rate this unit `simple`, `moderate`, or `complex`, per the table in **Model selection**. Hold it in context — it sets the spec-review tier (Step 4); Step 6 rates each task separately.
 
 **This skill assumes no subject-matter grounding is needed.** If, while loading the item or during the impact analysis, you find the item turns on a domain question that the codebase and its conventions cannot settle — and it has **not** already been settled — **stop.** Tell the operator this item needs grounding and this is the wrong skill for it. Don't guess at domain correctness.
 
@@ -133,7 +171,7 @@ Write the spec faithfully from what the operator actually decided in the intervi
 
 ## Step 4 — Technical-architect spec review *(always)*
 
-Spawn an **Opus** subagent as an expert **Technical Architect (Software Engineering + DevOps)**. Have it independently review the spec for architecture, correctness, testability, failure modes, deploy/rollback safety, and fit with the existing codebase. This runs for **every** unit, including simple ones — it is the sole spec review in this variant, since there is no domain-expert pass. Give it the spec path **and** the source files it touches so it reviews against real code, not just prose. Fold its findings into the spec.
+Spawn a subagent (model: the unit's tier, minimum `opus`) as an expert **Technical Architect (Software Engineering + DevOps)**. Have it independently review the spec for architecture, correctness, testability, failure modes, deploy/rollback safety, and fit with the existing codebase. This runs for **every** unit, including simple ones — it is the sole spec review in this variant, since there is no domain-expert pass. Give it the spec path **and** the source files it touches so it reviews against real code, not just prose. Fold its findings into the spec.
 
 **Verify the substance, not the line numbers.** Architect findings are high-value, but its cited `file:line` references can be approximate. Before folding a finding in, confirm the underlying claim against the actual source (grep/read the symbol it names); adopt the substance, correct the locator.
 
@@ -143,7 +181,7 @@ Write the implementation plan yourself with **superpowers:writing-plans**, into 
 
 ## Step 6 — Implement (superpowers:subagent-driven-development, autonomous)
 
-Execute the plan with **superpowers:subagent-driven-development** in autonomous mode. Choose the model per task difficulty: **Sonnet for simpler tasks, Opus for complex ones** (intricate state, anything on a safety-critical path from the profile).
+Execute the plan with **superpowers:subagent-driven-development** in autonomous mode. Choose each dispatch's model from **Model selection** (above): rate the task `simple` / `moderate` / `complex`, then pass `sonnet` / `opus` / `fable`.
 
 **Do NOT re-run the suite after each individual task.** `subagent-driven-development` already practices TDD, so each task lands verified; re-verifying per task burns orchestrator context for no new information. Take the implementer's per-task result at face value and move to the next task. Verification happens **once**, in Step 6.5, after every task in the plan is done.
 
@@ -194,6 +232,7 @@ Close with a tight report:
 - Ship status — what `deployment.procedure` did, or "committed and pushed; no deployment procedure configured."
 - Any deviations from the spec, and why.
 - New follow-ups filed, if any.
+- **`Models used`** — per **Model selection** §5.
 - **Where to look to confirm it's working** — name a concrete surface from `observability.surfaces` and say what "good" looks like. If you added telemetry to make it observable, say so.
 - Confirmation that out-of-scope code paths were untouched.
 

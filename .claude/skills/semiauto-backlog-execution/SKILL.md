@@ -48,6 +48,44 @@ BACKLOG="$(python3 "$BL" default-path)"                                         
 
 The status vocabulary is `pending | shipped | discarded` (plus `new`); there are real `priority`, `dependencies`, `doNotBuildBefore`, `artifacts`, and `notes` fields, and an editable `description`. The batch-analysis backlog update at **Step 10** invokes the `new-product-backlog` *skill* (session analysis); the direct row reads/edits in Steps 0, 1.5, and 3.5 call the CLI as shown in each step.
 
+## Model selection — three tiers, always the latest version
+
+Governs **every** subagent this skill spawns, including the ones **superpowers:subagent-driven-development** dispatches. Where that skill's own Model Selection section differs, this one wins.
+
+**1. Classify.** Rate the unit (Step 1) and then each plan task. Read the table top-down; the first row that matches wins.
+
+| Complexity | Matches when ANY of these is true | `model` |
+|---|---|---|
+| `complex` | concurrency, races, or an intricate state machine; new core logic with no existing pattern to follow; a migration that rewrites or drops existing data (adding a column or table does not count); a redesign of a contract several components depend on | `fable` |
+| `moderate` | crosses components or process boundaries, even along an existing pattern; needs a design judgment the spec leaves open; new self-contained logic; debugging a cause not yet known | `opus` |
+| `simple` | everything else: a reword, a flag, a rename, a contained refactor, an additive event, a mechanical edit the spec states exactly | `sonnet` |
+
+Then **raise the result one level if the work touches a path in `verification.safety_critical_paths`** (`simple` → `moderate`, `moderate` → `complex`). The unit's complexity is the highest of its parts. `sonnet` is the lowest tier; trivial work goes there too.
+
+**2. Dispatch.** Set `model` explicitly on every Agent call; an omitted `model` inherits the session's.
+
+| Role | Tier |
+|---|---|
+| Implementer, its task reviewer, its re-reviewers | the task's |
+| Fix subagent (Step 8.5) | that of the task the failure is in |
+| Implementer replacing one stuck in a fix loop | one above the stuck implementer; a stuck `fable` gets a fresh `fable` |
+| Spec reviews (Steps 5–6) and the final whole-branch review | the unit's, minimum `opus` |
+| Research / exploration helper | `sonnet` |
+| Subagent that runs a whole unit (batch mode) | `opus` |
+
+**3. Latest version — always.** The `model` value is exactly one of the bare aliases `fable`, `opus`, `sonnet`. An alias tracks the newest release of its family; a versioned id (`claude-sonnet-4-6`, "Opus 5") freezes an old one. When a plan, spec, backlog row, profile, memory, or earlier report names a model or version, ignore it and use the alias the tables above give. Headless calls follow the same rule (`claude -p --model sonnet`).
+
+**Version check — once, before Step 0**, because two things make an alias resolve to an old version:
+
+- **The session's own model.** A subagent whose alias is in the *same family as its parent* runs on the parent's exact version: a session on an older Opus hands every `opus` dispatch that older Opus. Compare your exact model id with the newest of its family.
+- **Pins.** Look for `ANTHROPIC_DEFAULT_{FABLE,OPUS,SONNET}_MODEL` and `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` in the environment, and `availableModels` in the settings files. A pin to the newest version is fine.
+
+"Newest" comes from the model list in your system prompt or environment block, else from the official Claude model docs — **your own recollection of which version is current is out of date.** If either check finds an older version, stop and say which, with the fix (`/model <family>`, or the pin to remove), and ask whether to fix it or continue on the older version. A dispatched subagent returns this ask to its orchestrator. Change no settings yourself.
+
+**4. Tier unavailable.** If a dispatch is refused because the model is unavailable, re-dispatch on: `fable` → `opus`; `opus` → `fable`; `sonnet` → `opus`. If a subagent's report says it was switched to another model, accept the work and record it.
+
+**5. Report.** The Final report carries a `Models used` line: unit complexity, dispatches per tier, the version-check result, and every substitution.
+
 ## Step 0 — Load the work
 
 Read the target item(s) from the store via the CLI — `python3 "$BL" get "$BACKLOG" <ID>` (JSON). Extract: the `name`/`description`, `priority`, `dependencies`, `doNotBuildBefore`, `notes`, and any linked `artifacts` (an existing spec/plan/findings doc, source files, prior review notes). If an item links a spec or plan that already exists, you are *extending* the design, not starting cold — open it.
@@ -58,10 +96,10 @@ Confirm the dependencies are satisfied (shipped). If a hard dependency is still 
 
 Make these judgments and **hold them in context**; several steps are gated on them:
 
-- **Complexity:** `complex` (new core logic, multi-component, irreversible-ish, intricate state) or `simple` (a reword, a flag, a contained refactor, an additive event). Step 8 uses this to pick the implementer model per task.
+- **Complexity:** `simple`, `moderate`, or `complex`, per the table in **Model selection**. It sets the spec-review tier (Steps 5–6); Step 8 rates each task separately.
 - **Discipline — only meaningful when `research.enabled` is true:** `domain-heavy` (correctness is a subject-matter question, per the profile's `research.domain_definition`), `engineering-heavy` (correctness is a software question), or `hybrid`. When the research hook is off, everything is engineering — skip this judgment.
 
-When the research hook is ON, the Step-3 research phase, the Step-3.5 premise fork, and the Step-5 domain-expert review **fire whenever the task is *domain-touching* — `domain-heavy` OR `hybrid` — AND `complex`.** A `hybrid` task has a real domain dimension; that dimension gets the **full** domain treatment even though the rest is engineering. Be honest: over-calling wastes a research cycle; **under-calling — labelling a domain-touching change "engineering" to skip the grounding — ships a domain change blind, the more dangerous error.**
+When the research hook is ON, the Step-3 research phase, the Step-3.5 premise fork, and the Step-5 domain-expert review **fire whenever the task is *domain-touching* — `domain-heavy` OR `hybrid` — AND rated `moderate` or `complex`.** A `hybrid` task has a real domain dimension; that dimension gets the **full** domain treatment even though the rest is engineering. Be honest: over-calling wastes a research cycle; **under-calling — labelling a domain-touching change "engineering" to skip the grounding — ships a domain change blind, the more dangerous error.**
 
 ## Step 1.5 — Comprehensive impact analysis (ALWAYS — this is the anti-regression gate)
 
@@ -126,9 +164,9 @@ There are **two phases**, split at the **end of the Step-4 brainstorming intervi
 > 5. **What a citation looks like** in this project, so downstream steps can quote one.
 > 6. **Scoping rules** (`research.scopes`) — if the domain has separately-governed sub-areas whose doctrine must NOT be mixed, name them and require every query to be scoped to the one the item touches. Mixing them imports the wrong sub-area's doctrine as if it were evidence, which is the classic failure here.
 >
-> **When enabled, this step runs only for items that are domain-touching AND complex** (Step 1). Its output is a synthesized picture, recorded in context with citations, that Step 4 designs against and Step 5 reviews against.
+> **When enabled, this step runs only for items that are domain-touching AND rated `moderate` or `complex`** (Step 1). Its output is a synthesized picture, recorded in context with citations, that Step 4 designs against and Step 5 reviews against.
 
-## Step 3.5 — Premise verification fork *(only when `research.premise_fork` is true, and only for domain-touching + complex items)*
+## Step 3.5 — Premise verification fork *(only when `research.premise_fork` is true, and only for domain-touching items rated `moderate` or `complex`)*
 
 After the research is in hand, **stop and critically verify that the backlog entry's premise is still valid** in light of what the research actually says. This is a decisive gate — not a formality. Implementing a domain-wrong idea with good software craftsmanship still produces a wrong outcome.
 
@@ -176,15 +214,15 @@ As soon as the last question is answered, **write the spec to `artifacts.specs_d
 
 Write the spec faithfully from what the operator actually decided in the interview. Anything they did NOT decide, you now resolve yourself, grounded in the codebase's conventions (and the Step-3 research, if it ran) — **do not come back with another question** unless you are genuinely blocked or facing an irreversible-and-unguessable decision. From here the spec is **locked from the operator's side**.
 
-## Step 5 — Domain-expert spec review *(only when `research.domain_expert_review` is true, and only for domain-touching + complex items)*
+## Step 5 — Domain-expert spec review *(only when `research.domain_expert_review` is true, and only for domain-touching items rated `moderate` or `complex`)*
 
-Spawn an **Opus** subagent as an independent **domain expert + critical reviewer**, briefed on the specific domain area (and, if `research.scopes` is set, scoped to the one sub-area this item touches — tell it the others exist, are separately governed, and are out of scope). Its knowledge source is the Step-3 grounding material; point it at the files and citations explicitly. Have it pressure-test the spec's *domain* correctness: is this what a competent practitioner would do, and what failure mode is missed? Fold its findings into the spec.
+Spawn a subagent (model: the unit's tier, minimum `opus`) as an independent **domain expert + critical reviewer**, briefed on the specific domain area (and, if `research.scopes` is set, scoped to the one sub-area this item touches — tell it the others exist, are separately governed, and are out of scope). Its knowledge source is the Step-3 grounding material; point it at the files and citations explicitly. Have it pressure-test the spec's *domain* correctness: is this what a competent practitioner would do, and what failure mode is missed? Fold its findings into the spec.
 
 **Skip this step entirely when the research hook is off** — the technical-architect review below is then the sole spec review, and that is by design.
 
 ## Step 6 — Technical-architect spec review *(always)*
 
-Spawn an **Opus** subagent as an expert **Technical Architect (Software Engineering + DevOps)**. Have it independently review the spec for architecture, correctness, testability, failure modes, deploy/rollback safety, and fit with the existing codebase. This runs for **every** unit, including simple ones — the engineering backstop. Give it the spec path **and** the source files it touches so it reviews against real code, not just prose. Fold its findings into the spec.
+Spawn a subagent (model: the unit's tier, minimum `opus`) as an expert **Technical Architect (Software Engineering + DevOps)**. Have it independently review the spec for architecture, correctness, testability, failure modes, deploy/rollback safety, and fit with the existing codebase. This runs for **every** unit, including simple ones — the engineering backstop. Give it the spec path **and** the source files it touches so it reviews against real code, not just prose. Fold its findings into the spec.
 
 **Verify the substance, not the line numbers.** Architect findings are high-value, but its cited `file:line` references can be approximate. Before folding a finding in, confirm the underlying claim against the actual source (grep/read the symbol it names); adopt the substance, correct the locator. Don't reject a real finding because a line number drifted, and don't implement against a line number you haven't re-confirmed.
 
@@ -194,7 +232,7 @@ Write the implementation plan yourself with **superpowers:writing-plans**, into 
 
 ## Step 8 — Implement (superpowers:subagent-driven-development, autonomous)
 
-Execute the plan with **superpowers:subagent-driven-development** in autonomous mode. Choose the model per task difficulty: **Sonnet for simpler tasks, Opus for complex ones** (new core logic, intricate state, anything on a safety-critical path from the profile).
+Execute the plan with **superpowers:subagent-driven-development** in autonomous mode. Choose each dispatch's model from **Model selection** (above): rate the task `simple` / `moderate` / `complex`, then pass `sonnet` / `opus` / `fable`.
 
 **Do NOT re-run the suite after each individual task.** `subagent-driven-development` already practices TDD, so each task lands verified; re-verifying per task burns orchestrator context for no new information. Take the implementer's per-task result at face value and move to the next task. Verification happens **once**, in Step 8.5, after every task in the plan is done.
 
@@ -245,6 +283,7 @@ Close with a tight report:
 - Ship status — what `deployment.procedure` did, or "committed and pushed; no deployment procedure configured."
 - Any deviations from the spec, and why.
 - New follow-ups filed, if any.
+- **`Models used`** — per **Model selection** §5.
 - **Where to look to confirm it's working** — name a concrete surface from `observability.surfaces` and say what "good" looks like. If you added telemetry to make it observable, say so.
 - Confirmation that out-of-scope code paths were untouched.
 - If Step 3.5 ran: the fork outcome. For **Outcome B** the report is a short refutation record with citations and the archive commit hash, stating "no code shipped." For **Outcome C**, include a `## Scope change` section — original scope, modified scope, the citation that drove it, the backlog commit hash.

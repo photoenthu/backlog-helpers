@@ -63,6 +63,44 @@ BACKLOG="$(python3 "$BL" default-path)"                                         
 
 The status vocabulary is `pending | shipped | discarded` (plus `new`); there are real `priority`, `dependencies`, `doNotBuildBefore`, `artifacts`, and `notes` fields. The backlog update at **Step 10** invokes the `new-product-backlog` *skill*; the direct row reads/edits in Steps 0, 1.5, and 3.5 call the CLI as shown.
 
+## Model selection — three tiers, always the latest version
+
+Governs **every** subagent this skill spawns, including the ones **superpowers:subagent-driven-development** dispatches. Where that skill's own Model Selection section differs, this one wins.
+
+**1. Classify.** Rate the unit (Step 1) and then each plan task. Read the table top-down; the first row that matches wins.
+
+| Complexity | Matches when ANY of these is true | `model` |
+|---|---|---|
+| `complex` | concurrency, races, or an intricate state machine; new core logic with no existing pattern to follow; a migration that rewrites or drops existing data (adding a column or table does not count); a redesign of a contract several components depend on | `fable` |
+| `moderate` | crosses components or process boundaries, even along an existing pattern; needs a design judgment the spec leaves open; new self-contained logic; debugging a cause not yet known | `opus` |
+| `simple` | everything else: a reword, a flag, a rename, a contained refactor, an additive event, a mechanical edit the spec states exactly | `sonnet` |
+
+Then **raise the result one level if the work touches a path in `verification.safety_critical_paths`** (`simple` → `moderate`, `moderate` → `complex`). The unit's complexity is the highest of its parts. `sonnet` is the lowest tier; trivial work goes there too.
+
+**2. Dispatch.** Set `model` explicitly on every Agent call; an omitted `model` inherits the session's.
+
+| Role | Tier |
+|---|---|
+| Implementer, its task reviewer, its re-reviewers | the task's |
+| Fix subagent (Step 8.5) | that of the task the failure is in |
+| Implementer replacing one stuck in a fix loop | one above the stuck implementer; a stuck `fable` gets a fresh `fable` |
+| Spec reviews (Steps 5–6) and the final whole-branch review | the unit's, minimum `opus` |
+| Research / exploration helper | `sonnet` |
+| Subagent that runs a whole unit (batch mode) | `opus` |
+
+**3. Latest version — always.** The `model` value is exactly one of the bare aliases `fable`, `opus`, `sonnet`. An alias tracks the newest release of its family; a versioned id (`claude-sonnet-4-6`, "Opus 5") freezes an old one. When a plan, spec, backlog row, profile, memory, or earlier report names a model or version, ignore it and use the alias the tables above give. Headless calls follow the same rule (`claude -p --model sonnet`).
+
+**Version check — once, before Step 0**, because two things make an alias resolve to an old version:
+
+- **The session's own model.** A subagent whose alias is in the *same family as its parent* runs on the parent's exact version: a session on an older Opus hands every `opus` dispatch that older Opus. Compare your exact model id with the newest of its family.
+- **Pins.** Look for `ANTHROPIC_DEFAULT_{FABLE,OPUS,SONNET}_MODEL` and `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` in the environment, and `availableModels` in the settings files. A pin to the newest version is fine.
+
+"Newest" comes from the model list in your system prompt or environment block, else from the official Claude model docs — **your own recollection of which version is current is out of date.** If either check finds an older version, stop and say which, with the fix (`/model <family>`, or the pin to remove), and ask whether to fix it or continue on the older version. A dispatched subagent returns this ask to its orchestrator. Change no settings yourself.
+
+**4. Tier unavailable.** If a dispatch is refused because the model is unavailable, re-dispatch on: `fable` → `opus`; `opus` → `fable`; `sonnet` → `opus`. If a subagent's report says it was switched to another model, accept the work and record it.
+
+**5. Report.** The Final report carries a `Models used` line: unit complexity, dispatches per tier, the version-check result, and every substitution.
+
 ## Step 0 — Load the work
 
 Read the target item(s) via `python3 "$BL" get "$BACKLOG" <ID>`. Extract: `name`/`description`, `priority`, `dependencies`, `doNotBuildBefore`, `notes`, and any linked `artifacts` (an existing spec/plan/findings doc, source files, prior review notes). If an item links a spec or plan that already exists, you are *extending* the design, not starting cold — open it.
@@ -71,10 +109,10 @@ Confirm the dependencies are satisfied (shipped). If a hard dependency is still 
 
 ## Step 1 — Classify the task
 
-- **Complexity:** `complex` (new core logic, multi-component, irreversible-ish, intricate state) or `simple` (a reword, a flag, a contained refactor, an additive event). Step 8 uses this to pick the implementer model per task.
+- **Complexity:** `simple`, `moderate`, or `complex`, per the table in **Model selection**. It sets the spec-review tier (Steps 5–6); Step 8 rates each task separately.
 - **Discipline — only meaningful when `research.enabled` is true:** `domain-heavy`, `engineering-heavy`, or `hybrid`, per the profile's `research.domain_definition`. When the hook is off, everything is engineering.
 
-When the research hook is ON, Steps 3, 3.5, and 5 fire whenever the task is **domain-touching (`domain-heavy` OR `hybrid`) AND `complex`.** **Autonomy raises the stakes on this call: there is no operator to catch a mis-classification, so when the discipline is arguable, classify it `hybrid` and do the grounding.**
+When the research hook is ON, Steps 3, 3.5, and 5 fire whenever the task is **domain-touching (`domain-heavy` OR `hybrid`) AND rated `moderate` or `complex`.** **Autonomy raises the stakes on this call: there is no operator to catch a mis-classification, so when the discipline is arguable, classify it `hybrid` and do the grounding.**
 
 ## Step 1.5 — Comprehensive impact analysis (ALWAYS — this is the anti-regression gate)
 
@@ -120,6 +158,7 @@ Impact-Expanded Scope (<currentDate>): folding in <UI / config / schema / jobs /
 4. **Anything listed in `escalation.extra_triggers`** in the project profile. Treat each entry as a hard stop, worded by the operator themselves.
 5. **Creating a new backlog row.** Any time — at any step — you conclude that some scope should become its own future item instead of shipping here, **that is the operator's call, never yours.** Stop and run **Step 2.5**. (One carve-out, mandated by this skill rather than discretionary: the ordinary **status flips** the `new-product-backlog` skill makes to rows this unit shipped. Everything else that would add a row asks first.)
 6. **A real clarifying question.** If a wrong guess would send the build in the wrong direction — you're unsure what the operator actually wants from an ambiguously-worded row, the requirement reads two ways and the two readings produce materially different software, or something you found on the way changes what "done" should mean — **ask.** One short question, plain words, options laid out, then carry on autonomously. Autonomy is the default posture, not a vow of silence: it is far better to spend one question than to hand back a well-built wrong thing. This is **not** a licence to ask for reassurance, a second opinion, or approval of a call you can make yourself (see Red flags).
+7. **The version check failed** (Model selection §3) — the session or a pin resolves a tier to an older model. One question, asked before Step 0.
 
 Everything else — including reshaping a unit's scope *within* this unit, and picking between two plausible implementations — **you decide.**
 
@@ -160,7 +199,7 @@ This is not a step you run once — it is a **rule that fires whenever, anywhere
 >
 > **Under full autonomy the research IS the operator.** In the semi-auto skill the research informs a recommendation the operator then rules on; here, when it is enabled, it is the *only* thing standing between a domain question and a coin flip. Skipping or thinning an enabled research procedure is a strictly worse error in this skill than in that one.
 
-## Step 3.5 — Premise verification fork *(only when `research.premise_fork` is true, and only for domain-touching + complex items)*
+## Step 3.5 — Premise verification fork *(only when `research.premise_fork` is true, and only for domain-touching items rated `moderate` or `complex`)*
 
 After the research is in hand, **stop and critically verify that the backlog entry's premise is still valid** in light of what the research actually says. Implementing a domain-wrong idea with good software craftsmanship still produces a wrong outcome.
 
@@ -203,15 +242,15 @@ Use **superpowers:brainstorming** to produce the spec, but run it in **self-reso
 
 Write the spec to `artifacts.specs_dir` — that committed spec is the unit's durable design record. **You self-approve it** (there is no operator spec gate in this skill); its Decisions-log section is what makes the self-approval auditable. Steps 5–6 then pressure-test it independently.
 
-## Step 5 — Domain-expert spec review *(only when `research.domain_expert_review` is true, and only for domain-touching + complex items)*
+## Step 5 — Domain-expert spec review *(only when `research.domain_expert_review` is true, and only for domain-touching items rated `moderate` or `complex`)*
 
-Spawn an **Opus** subagent as an independent **domain expert + critical reviewer**, briefed on the specific domain area (and, if `research.scopes` is set, scoped to the one sub-area this item touches). Point it at the Step-3 grounding material explicitly. Have it pressure-test the spec's *domain* correctness. **Give it the Decisions log explicitly and ask it to challenge the calls you made** — in this skill it is the only independent check on a self-resolved design decision, so its job is bigger than in the semi-auto path. Fold its findings into the spec.
+Spawn a subagent (model: the unit's tier, minimum `opus`) as an independent **domain expert + critical reviewer**, briefed on the specific domain area (and, if `research.scopes` is set, scoped to the one sub-area this item touches). Point it at the Step-3 grounding material explicitly. Have it pressure-test the spec's *domain* correctness. **Give it the Decisions log explicitly and ask it to challenge the calls you made** — in this skill it is the only independent check on a self-resolved design decision, so its job is bigger than in the semi-auto path. Fold its findings into the spec.
 
 **Skip this step entirely when the research hook is off** — the technical-architect review below is then the sole spec review, and that is by design.
 
 ## Step 6 — Technical-architect spec review *(always)*
 
-Spawn an **Opus** subagent as an expert **Technical Architect (Software Engineering + DevOps)**. Have it independently review the spec for architecture, correctness, testability, failure modes, deploy/rollback safety, and fit with the existing codebase. This runs for **every** unit, including simple ones — the engineering backstop. Give it the spec path **and** the source files it touches so it reviews against real code, not just prose. **Give it the Decisions log too, and ask it to challenge the engineering calls you self-resolved.** Fold its findings into the spec.
+Spawn a subagent (model: the unit's tier, minimum `opus`) as an expert **Technical Architect (Software Engineering + DevOps)**. Have it independently review the spec for architecture, correctness, testability, failure modes, deploy/rollback safety, and fit with the existing codebase. This runs for **every** unit, including simple ones — the engineering backstop. Give it the spec path **and** the source files it touches so it reviews against real code, not just prose. **Give it the Decisions log too, and ask it to challenge the engineering calls you self-resolved.** Fold its findings into the spec.
 
 **Review findings that widen the scope: fold them in — and if one looks like a separate item, run Step 2.5.** Both reviews are prime places where "that should really be its own ticket" shows up. Default to folding the finding into this unit. The moment you'd rather defer it, stop and put the fold-in-or-defer choice to the operator; do not file the row yourself.
 
@@ -223,7 +262,7 @@ Write the implementation plan yourself with **superpowers:writing-plans**, into 
 
 ## Step 8 — Implement (superpowers:subagent-driven-development)
 
-Execute the plan with **superpowers:subagent-driven-development** in autonomous mode. Choose the model per task difficulty: **Sonnet for simpler tasks, Opus for complex ones** (new core logic, intricate state, anything on a safety-critical path from the profile).
+Execute the plan with **superpowers:subagent-driven-development** in autonomous mode. Choose each dispatch's model from **Model selection** (above): rate the task `simple` / `moderate` / `complex`, then pass `sonnet` / `opus` / `fable`.
 
 **Do NOT re-run the suite after each individual task.** `subagent-driven-development` already practices TDD, so each task lands verified. Verification happens **once**, in Step 8.5, after every task in the plan is done.
 
@@ -273,6 +312,7 @@ Auto-accept the new-product-backlog skill's remaining proposed changes (don't as
 Close with a tight report: what shipped, the commit hash(es), the verification result (which commands ran and what they said), ship status (what the deployment procedure did, or "committed and pushed; no deployment procedure configured"), any deviations from the spec and why, and confirmation that out-of-scope code paths were untouched. Then:
 
 - **`## Decisions I made for you` — REQUIRED, and it is the report's most important section in this skill.** List every judgment call from the Step-2 Decisions log: the question, the options, the option chosen, and the rationale or citation. Include the Step-3.5 fork outcome if it ran, every self-resolved brainstorming question, and every Step-1.5 deferral. **The operator was not consulted on any of these — this list is how they audit that.** If a call was made without grounding, say so explicitly rather than implying grounding you don't have.
+- **`Models used`** — per **Model selection** §5.
 - **Where to look to confirm it's working** — name a concrete surface from `observability.surfaces` and what "good" looks like. If you added telemetry to make it observable, say so.
 - Report any **escalation trigger** that fired (which one, what you asked, what the operator said) — or state "no escalations; fully autonomous end to end."
 - **`## Decisions YOU made`** — every Step-2.5 fold-in-or-defer question you put to the operator, what they chose, and what you did with it. For each deferral they approved: the new row id, the embargo date now on `doNotBuildBefore`, and the surface that tracks it. State explicitly that **no backlog row was created without their say-so** — or, if none came up, "no new backlog rows proposed."
