@@ -6,11 +6,12 @@ These started life inside one specific project and were generalized. Everything 
 
 ---
 
-## The five skills
+## The six skills
 
 | Skill | What it does | When to reach for it |
 |---|---|---|
 | **`add-to-backlog`** | Turns a one-line ask into well-formed, de-duplicated backlog row(s). Decides atomic-vs-phased split, captures priority and build-timing as real schema fields, commits. | "Put X on the backlog" |
+| **`backlog-analyzer`** | Grooms **one item you doubt**. Checks each of its claims against the code, commits, specs and other items, returns one verdict (stands / revise / done / retire), and proposes the change. Writes only after you approve. | "Is BL-140 still worth doing?" |
 | **`semiauto-backlog-execution`** | One item → shipped. **Interactive front half** (you answer the design questions), **autonomous back half** (spec, review, plan, build, ship). Carries the optional research hook. | You want a say in the design |
 | **`no-research-backlog-execution`** | Same as above with the domain-research hook removed entirely. | Engineering work; nothing to research |
 | **`pr-from-backlog`** | One item → shipped, **fully hands-off**. Self-resolves every design question and reports each call in a required *Decisions I made for you* log. Escalates only for UI design, real blockers, destructive ops, and any new backlog row. | "Just do it" |
@@ -56,8 +57,8 @@ Open a Claude Code session **in the new project's root** and paste the prompt be
 ````text
 I've installed the backlog-helpers skills into this project. Set them up for it.
 
-Read `.claude/backlog-helpers.yml` — that's the project profile the five backlog
-skills (`add-to-backlog`, `semiauto-backlog-execution`,
+Read `.claude/backlog-helpers.yml` — that's the project profile the six backlog
+skills (`add-to-backlog`, `backlog-analyzer`, `semiauto-backlog-execution`,
 `no-research-backlog-execution`, `pr-from-backlog`, `master-backlog-executor`)
 read on every run. It's currently a template full of TODOs and empty fields.
 Your job is to replace it with a filled-in profile that is TRUE for this repo.
@@ -94,6 +95,7 @@ Work in this order:
      an expert question rather than a software question. Default is NO — only
      say yes if there's a genuine body of outside knowledge that should ground
      design decisions.
+   - Who gains from this project's work today, and who later (for `grooming`).
    - Anything a fully-autonomous run must never do without asking me first.
 
 3. WRITE THE PROFILE. Fill in every field you can justify. Leave a field empty
@@ -123,7 +125,7 @@ Work in this order:
    one.
 
 8. REPORT BACK: a short summary of the profile you wrote, every field you left
-   empty and why, and which of the five skills I should reach for first.
+   empty and why, and which of the six skills I should reach for first.
 
 Do not modify the SKILL.md files themselves — everything project-specific
 belongs in the profile.
@@ -145,6 +147,7 @@ belongs in the profile.
 | `deployment` | **The only place deployment is described** — procedure, verify, timing cautions, revert, rollout convention |
 | `observability` | Where a human sees a shipped feature working |
 | `research` | **The optional domain-research hook** — off by default |
+| `grooming` | Who gains from the work, extra read-only evidence and off-limits sources for `backlog-analyzer` |
 | `escalation` | Extra hard stops for fully-autonomous runs |
 | `operator` | How plain the closing checklist must be, and the reply phrases |
 
@@ -177,6 +180,7 @@ There is no built-in deployment. Whatever your project does — CI on push, a sc
 
 ```
 Adding work to the backlog?              → add-to-backlog
+Not sure an item is still worth it?      → backlog-analyzer
 One item, want a say in the design?      → semiauto-backlog-execution
 One item, no domain questions at all?    → no-research-backlog-execution
 One item, hands-off?                     → pr-from-backlog
@@ -195,6 +199,9 @@ README.md
   backlog-helpers.yml                    # the project profile TEMPLATE
   skills/
     add-to-backlog/SKILL.md
+    backlog-analyzer/
+      SKILL.md
+      scripts/apply_groom.py             # applies an approved groom without losing notes or artifacts
     semiauto-backlog-execution/SKILL.md
     no-research-backlog-execution/SKILL.md
     pr-from-backlog/SKILL.md

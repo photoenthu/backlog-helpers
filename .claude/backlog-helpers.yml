@@ -1,6 +1,6 @@
 # backlog-helpers — project profile
 #
-# The five backlog skills in .claude/skills/ are written to be project-agnostic.
+# The six backlog skills in .claude/skills/ are written to be project-agnostic.
 # Everything project-specific lives HERE, in one file, so the skills themselves
 # stay copy-pasteable and upgradable.
 #
@@ -149,6 +149,27 @@ research:
   # here with a one-line scope note. The skills will scope research to the one
   # the item touches instead of researching "the domain" broadly.
   scopes: []
+
+# ---------------------------------------------------------------------------
+# Grooming (backlog-analyzer): checking whether one item is still worth building.
+# All optional. Everything here is read-only evidence; nothing is ever changed.
+grooming:
+  # Who gains from this project's work today, and who later. Keeps the analyzer
+  # from calling an item worthless because its audience hasn't arrived yet.
+  value_context: ""
+    # e.g. "Two internal teams use it daily. Public launch is planned; items that
+    #       only protect the public matter from launch."
+  # Extra read-only sources, each with when to use it and how.
+  evidence: []
+    # - name: "Dependency audit"
+    #   when: "the item is about vulnerable or outdated packages"
+    #   how: "npm audit --omit=dev"
+    # - name: "Error counts"
+    #   when: "the concern is how often something fails"
+    #   how: "Query the read replica: select count(*) from errors where ..."
+  # What a groom must never touch, even to read.
+  off_limits: []
+    # - "The production database"
 
 # ---------------------------------------------------------------------------
 # Extra reasons a fully-autonomous run (pr-from-backlog) must stop and ask.
